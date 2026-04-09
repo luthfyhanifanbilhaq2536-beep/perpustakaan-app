@@ -2,22 +2,31 @@
 
 namespace App\Models;
 
-use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 
 class Loan extends Model
 {
-    use HasFactory;
+    protected $fillable = [
+        'user_id', 
+        'book_id', 
+        'loan_date', 
+        'due_date', // Pastikan kolom ini ada
+        'return_date', 
+        'status'
+    ];
 
-    protected $fillable = ['user_id', 'book_id', 'loan_date', 'return_date', 'status'];
+    // TAMBAHKAN INI
+    protected $casts = [
+        'loan_date' => 'datetime',
+        'due_date' => 'datetime',
+        'return_date' => 'datetime',
+    ];
 
-// Relasi ke User
-    public function user() {
-        return $this->belongsTo(User::class);
-    }
-
-    // Relasi ke Buku
     public function book() {
         return $this->belongsTo(Book::class);
+    }
+
+    public function user() {
+        return $this->belongsTo(User::class);
     }
 }

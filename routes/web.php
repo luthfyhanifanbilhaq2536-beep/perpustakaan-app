@@ -1,18 +1,18 @@
 <?php
 
 use Illuminate\Support\Facades\Route;
-// Import Controller yang sudah kita buat
 use App\Http\Controllers\BookController;
-
 use App\Http\Controllers\AuthController;
-
+use App\Http\Controllers\UserController;
+use App\Http\Controllers\DashboardController;
 
 /*
 |--------------------------------------------------------------------------
 | Web Routes
 |--------------------------------------------------------------------------
 */
-// Guest Only (Belum Login)
+
+// --- 1. GUEST ONLY (Halaman sebelum Login) ---
 Route::middleware('guest')->group(function () {
     Route::get('/register', [AuthController::class, 'showRegister'])->name('register');
     Route::post('/register', [AuthController::class, 'register']);
@@ -20,29 +20,24 @@ Route::middleware('guest')->group(function () {
     Route::post('/login', [AuthController::class, 'login']);
 });
 
-// Auth Only (Sudah Login)
-Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
+// --- 2. AUTH ONLY (Harus Login Baru Bisa Akses) ---
+    Route::middleware('auth')->group(function () {
+    
+    // Halaman Utama (Dashboard) - Mengarah ke DashboardController
+    Route::get('/', [DashboardController::class, 'index'])->name('dashboard');
 
-// Tambahkan Middleware 'auth' ke route buku agar tidak bisa diakses orang asing
-Route::resource('books', BookController::class)->middleware('auth');
+    // Manajemen User (Hanya Staf)
+    Route::get('/users', [UserController::class, 'index'])->name('users.index');
 
-// Mengarahkan halaman utama (/) langsung ke fungsi index di BookController
-Route::get('/', [BookController::class, 'index']);
-
-// Membuat semua route CRUD (index, create, store, edit, update, destroy) secara otomatis
-Route::resource('books', BookController::class);
-
-// Route tambahan untuk Peminjaman dan Pengembalian
-Route::post('/books/borrow', [BookController::class, 'borrow'])->name('books.borrow');
-Route::post('/books/return/{loanId}', [BookController::class, 'returnBook'])->name('books.return');
-
-// Di web.php
-Route::get('/loans', [App\Http\Controllers\BookController::class, 'loanIndex'])->name('loans.index')->middleware('auth');
-
-// Route yang HANYA bisa diakses setelah Login
-Route::middleware('auth')->group(function () {
-    Route::get('/', [BookController::class, 'dashboard'])->name('dashboard');
+    // Manajemen Buku (CRUD)
+    Route::resource('books', BookController::class);
+    Route::get('/my-loans', [BookController::class, 'myLoans'])->name('loans.my');
+    // Fitur Peminjaman & Pengembalian
     Route::get('/loans', [BookController::class, 'loanIndex'])->name('loans.index');
     Route::post('/books/borrow', [BookController::class, 'borrow'])->name('books.borrow');
     Route::post('/books/return/{loanId}', [BookController::class, 'returnBook'])->name('books.return');
+    Route::get('/loans/offline', [BookController::class, 'offlineBorrowCreate'])->name('loans.offline.create');
+    Route::post('/loans/offline', [BookController::class, 'offlineBorrowStore'])->name('loans.offline.store');
+    // Logout
+    Route::post('/logout', [AuthController::class, 'logout'])->name('logout');
 });

@@ -14,8 +14,9 @@ class Book extends Model
      * Ini akan memperbaiki error MassAssignmentException yang Anda alami.
      */
     protected $fillable = [
-        'title',
-        'author',
-        'stock',
+        'title', 
+        'author', 
+        'stock', 
+        'image' // TAMBAHKAN INI
     ];
 }

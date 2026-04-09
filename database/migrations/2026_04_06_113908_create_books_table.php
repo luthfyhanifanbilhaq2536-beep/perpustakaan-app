@@ -18,6 +18,7 @@ class CreateBooksTable extends Migration
             $table->string('title');
             $table->string('author');
             $table->integer('stock');
+            $table->string('image')->nullable();
             $table->timestamps();
         });
     }
