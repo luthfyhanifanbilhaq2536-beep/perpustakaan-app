@@ -4,13 +4,14 @@ namespace App\Http\Controllers;
 
 use App\Models\Book;
 use App\Models\Loan;
+use App\Models\User; // Tambahkan ini agar tidak error saat memproses Offline Borrow
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 
 class BookController extends Controller
 {
     /**
-     * Menampilkan daftar buku.
+     * Menampilkan daftar buku untuk katalog.
      */
     public function index()
     {
@@ -19,20 +20,18 @@ class BookController extends Controller
     }
 
     /**
-     * Menampilkan form tambah buku.
+     * Menampilkan form tambah buku (Hanya Staf).
      */
     public function create()
     {
-        // Cek apakah dia staf
         if (Auth::user()->role !== 'staf') {
-            return redirect('/')->with('error', 'Hanya Staf yang boleh menambah buku!');
+            return redirect('/')->with('error', 'Akses ditolak!');
         }
-        
         return view('books.create');
     }
 
     /**
-     * Menyimpan buku baru ke database.
+     * Simpan buku baru dengan upload gambar.
      */
     public function store(Request $request)
     {
@@ -40,24 +39,31 @@ class BookController extends Controller
             'title' => 'required|string|max:255',
             'author' => 'required|string|max:255',
             'stock' => 'required|integer|min:0',
+            'image' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
         ]);
 
-        Book::create($request->all());
+        $data = $request->all();
+
+        if ($request->hasFile('image')) {
+            $image = $request->file('image');
+            $imageName = time() . '.' . $image->getClientOriginalExtension();
+            $image->move(public_path('storage/books'), $imageName);
+            $data['image'] = $imageName;
+        }
+
+        Book::create($data);
 
         return redirect()->route('books.index')->with('success', 'Buku berhasil ditambahkan!');
     }
 
-    /**
-     * Menampilkan form edit buku.
-     */
-   public function edit($id)
+    public function edit($id)
     {
-        $book = \App\Models\Book::findOrFail($id);
+        $book = Book::findOrFail($id);
         return view('books.edit', compact('book'));
     }
 
     /**
-     * Memperbarui data buku.
+     * Update data buku.
      */
     public function update(Request $request, $id)
     {
@@ -65,61 +71,93 @@ class BookController extends Controller
             'title' => 'required|string|max:255',
             'author' => 'required|string|max:255',
             'stock' => 'required|integer|min:0',
+            'image' => 'nullable|image|mimes:jpeg,png,jpg|max:2048',
         ]);
 
         $book = Book::findOrFail($id);
-        $book->update($request->all());
+        $data = $request->all();
 
-        return redirect()->route('books.index')->with('success', 'Data buku berhasil diperbarui!');
+        if ($request->hasFile('image')) {
+            if ($book->image && file_exists(public_path('storage/books/' . $book->image))) {
+                unlink(public_path('storage/books/' . $book->image));
+            }
+
+            $image = $request->file('image');
+            $imageName = time() . '.' . $image->getClientOriginalExtension();
+            $image->move(public_path('storage/books'), $imageName);
+            $data['image'] = $imageName;
+        }
+
+        $book->update($data);
+
+        return redirect()->route('books.index')->with('success', 'Data buku diperbarui!');
     }
 
     /**
-     * Menghapus buku.
+     * Hapus buku.
      */
     public function destroy($id)
     {
         $book = Book::findOrFail($id);
+        if ($book->image && file_exists(public_path('storage/books/' . $book->image))) {
+            unlink(public_path('storage/books/' . $book->image));
+        }
         $book->delete();
-
-        return redirect()->route('books.index')->with('success', 'Buku berhasil dihapus!');
+        return redirect()->route('books.index')->with('success', 'Buku telah dihapus!');
     }
 
     /**
-     * Fitur Peminjaman Buku.
+     * PROSES PINJAM BUKU (Online - Untuk Anggota)
      */
     public function borrow(Request $request)
     {
-        $book = Book::findOrFail($request->book_id);
-
-        // Validasi: Pastikan stok tersedia
-        if ($book->stock <= 0) {
-            return back()->with('error', 'Maaf, stok buku sedang kosong.');
-        }
-
-        // 1. Simpan data ke tabel loans
-        Loan::create([
-            'user_id' => Auth::id(), // Mengambil ID user yang sedang login
-            'book_id' => $book->id,
-            'loan_date' => now(),
-            'status' => 'borrowed'
+        $request->validate([
+            'book_id'   => 'required|exists:books,id',
+            'loan_date' => 'required|date',
+            'due_date'  => 'required|date|after_or_equal:loan_date',
         ]);
 
-        // 2. Kurangi stok buku
+        $user = Auth::user();
+        $book = Book::findOrFail($request->book_id);
+
+        $currentLoansCount = Loan::where('user_id', $user->id)->where('status', 'borrowed')->count();
+        if ($currentLoansCount >= 3) {
+            return back()->with('error', 'Gagal! Anda sudah mencapai batas maksimal peminjaman (3 buku).');
+        }
+
+        $isAlreadyBorrowing = Loan::where('user_id', $user->id)
+                                    ->where('book_id', $request->book_id)
+                                    ->where('status', 'borrowed')
+                                    ->exists();
+        if ($isAlreadyBorrowing) {
+            return back()->with('error', 'Gagal! Anda sedang meminjam buku ini.');
+        }
+
+        if ($book->stock <= 0) {
+            return back()->with('error', 'Maaf, stok buku ini sedang kosong.');
+        }
+
+        Loan::create([
+            'user_id'   => $user->id,
+            'book_id'   => $book->id,
+            'loan_date' => $request->loan_date,
+            'due_date'  => $request->due_date,
+            'status'    => 'borrowed'
+        ]);
+
         $book->decrement('stock');
 
-        return back()->with('success', 'Buku berhasil dipinjam!');
+        return redirect()->route('loans.my')->with('success', 'Buku berhasil dipinjam!');
     }
 
     /**
-     * Fitur Pengembalian Buku.
+     * PROSES KEMBALI BUKU
      */
     public function returnBook($loanId)
     {
         $loan = Loan::findOrFail($loanId);
-
-        // Pastikan tidak mengembalikan buku yang sudah berstatus 'returned'
         if ($loan->status === 'returned') {
-            return back()->with('error', 'Buku ini sudah dikembalikan sebelumnya.');
+            return back()->with('error', 'Sudah dikembalikan!');
         }
 
         $loan->update([
@@ -127,26 +165,84 @@ class BookController extends Controller
             'return_date' => now()
         ]);
 
-        // Kembalikan stok buku
         Book::find($loan->book_id)->increment('stock');
-
         return back()->with('success', 'Buku telah dikembalikan!');
     }
 
-    public function loanIndex() {
-        $loans = \App\Models\Loan::with(['user', 'book'])->get();
+    public function loanIndex() 
+    {
+        $loans = Loan::with(['user', 'book'])->latest()->get();
         return view('loans.index', compact('loans'));
     }
 
-    public function dashboard()
+    public function myLoans()
     {
-        $totalBuku = \App\Models\Book::sum('stock');
-        $totalAnggota = \App\Models\User::count();
-        $bukuDipinjam = \App\Models\Loan::where('status', 'borrowed')->count();
-        
-        // Ambil 5 transaksi peminjaman terbaru untuk ditampilkan di tabel kecil
-        $recentLoans = \App\Models\Loan::with(['user', 'book'])->latest()->take(5)->get();
+        $loans = Loan::with('book')->where('user_id', Auth::id())->latest()->get();
+        return view('loans.my_loans', compact('loans'));
+    }
 
-        return view('dashboard', compact('totalBuku', 'totalAnggota', 'bukuDipinjam', 'recentLoans'));
+    /**
+     * FORM PINJAM OFFLINE (Untuk Staf)
+     */
+    public function offlineBorrowCreate()
+    {
+        if (Auth::user()->role !== 'staf') {
+            return redirect('/')->with('error', 'Akses ditolak!');
+        }
+
+        $books = Book::where('stock', '>', 0)->get();
+        return view('loans.offline_create', compact('books'));
+    }
+
+    /**
+     * PROSES PINJAM OFFLINE (Registrasi Instan + Peminjaman)
+     */
+    public function offlineBorrowStore(Request $request)
+    {
+        $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => 'required|email',
+            'book_id' => 'required|exists:books,id',
+            'due_date' => 'required|date|after:today',
+        ]);
+
+        // Cari user atau buat baru (Auto-Register)
+        $user = User::where('email', $request->email)->first();
+
+        if (!$user) {
+            $user = User::create([
+                'name' => $request->name,
+                'email' => $request->email,
+                'password' => bcrypt('perpustakaan123'),
+                'role' => 'anggota',
+            ]);
+        }
+
+        // Validasi Kuota
+        $activeLoans = Loan::where('user_id', $user->id)->where('status', 'borrowed')->count();
+        if ($activeLoans >= 3) {
+            return back()->with('error', 'Gagal! Anggota ini sudah mencapai batas 3 buku.');
+        }
+        
+        // Validasi Duplikat (Agar Staf tidak input buku yang sama 2x untuk orang yang sama)
+        $isAlreadyBorrowing = Loan::where('user_id', $user->id)
+                                    ->where('book_id', $request->book_id)
+                                    ->where('status', 'borrowed')
+                                    ->exists();
+        if ($isAlreadyBorrowing) {
+            return back()->with('error', 'Gagal! Anggota ini sedang meminjam buku tersebut.');
+        }
+
+        Loan::create([
+            'user_id' => $user->id,
+            'book_id' => $request->book_id,
+            'loan_date' => now(),
+            'due_date' => $request->due_date,
+            'status' => 'borrowed'
+        ]);
+
+        Book::find($request->book_id)->decrement('stock');
+
+        return redirect()->route('loans.index')->with('success', 'Berhasil! Akun dibuat (jika baru) & peminjaman dicatat.');
     }
 }
